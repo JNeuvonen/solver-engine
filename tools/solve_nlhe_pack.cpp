@@ -111,6 +111,66 @@ solver::FlopTreeConfig make_config(const std::string& spot, int& out_pt) {
     fcfg.flop_cfg.ip_raise_sizes = {0.01f, 0.22f, 0.45f};
     fcfg.flop_cfg.max_raises = 4;
     fcfg.flop_cfg.add_allin = true;
+  } else if (spot == "limp50") {
+    out_pt = 20;
+    fcfg.flop_cfg.initial_pot = 2.0f;
+    fcfg.flop_cfg.effective_stack = 49.0f;
+    fcfg.flop_cfg.oop_bet_sizes = {0.33f, 0.75f, 1.25f};
+    fcfg.flop_cfg.ip_bet_sizes = {0.33f, 0.75f, 1.25f};
+    fcfg.flop_cfg.oop_raise_sizes = {0.75f};
+    fcfg.flop_cfg.ip_raise_sizes = {0.75f};
+    fcfg.flop_cfg.max_raises = 4;
+    fcfg.flop_cfg.add_allin = true;
+  } else if (spot == "iso50") {
+    out_pt = 21;
+    fcfg.flop_cfg.initial_pot = 8.0f;
+    fcfg.flop_cfg.effective_stack = 46.0f;
+    fcfg.flop_cfg.oop_bet_sizes = {0.30f, 0.50f, 0.75f, 1.25f};
+    fcfg.flop_cfg.ip_bet_sizes = {0.30f, 0.50f, 0.75f};
+    fcfg.flop_cfg.oop_raise_sizes = {0.50f, 0.75f};
+    fcfg.flop_cfg.ip_raise_sizes = {0.50f, 0.75f};
+    fcfg.flop_cfg.max_raises = 4;
+    fcfg.flop_cfg.add_allin = true;
+  } else if (spot == "srp50") {
+    out_pt = 22;
+    fcfg.flop_cfg.initial_pot = 5.0f;
+    fcfg.flop_cfg.effective_stack = 47.5f;
+    fcfg.flop_cfg.oop_bet_sizes = {};
+    fcfg.flop_cfg.ip_bet_sizes = {0.30f, 0.50f, 0.75f, 1.00f, 1.50f};
+    fcfg.flop_cfg.oop_raise_sizes = {0.75f};
+    fcfg.flop_cfg.ip_raise_sizes = {0.75f};
+    fcfg.flop_cfg.max_raises = 4;
+    fcfg.flop_cfg.add_allin = true;
+  } else if (spot == "3bp50") {
+    out_pt = 23;
+    fcfg.flop_cfg.initial_pot = 18.0f;
+    fcfg.flop_cfg.effective_stack = 41.0f;
+    fcfg.flop_cfg.oop_bet_sizes = {0.25f, 0.50f, 0.75f};
+    fcfg.flop_cfg.ip_bet_sizes = {0.25f, 0.50f, 0.75f};
+    fcfg.flop_cfg.oop_raise_sizes = {0.33f, 0.75f};
+    fcfg.flop_cfg.ip_raise_sizes = {0.33f, 0.75f};
+    fcfg.flop_cfg.max_raises = 4;
+    fcfg.flop_cfg.add_allin = true;
+  } else if (spot == "l3b50") {
+    out_pt = 24;
+    fcfg.flop_cfg.initial_pot = 24.0f;
+    fcfg.flop_cfg.effective_stack = 38.0f;
+    fcfg.flop_cfg.oop_bet_sizes = {};
+    fcfg.flop_cfg.ip_bet_sizes = {0.25f, 0.50f, 0.75f};
+    fcfg.flop_cfg.oop_raise_sizes = {0.33f, 0.75f};
+    fcfg.flop_cfg.ip_raise_sizes = {0.33f, 0.75f};
+    fcfg.flop_cfg.max_raises = 4;
+    fcfg.flop_cfg.add_allin = true;
+  } else if (spot == "4bp50") {
+    out_pt = 25;
+    fcfg.flop_cfg.initial_pot = 40.0f;
+    fcfg.flop_cfg.effective_stack = 30.0f;
+    fcfg.flop_cfg.oop_bet_sizes = {0.25f, 0.50f};
+    fcfg.flop_cfg.ip_bet_sizes = {0.25f, 0.50f};
+    fcfg.flop_cfg.oop_raise_sizes = {0.25f, 0.50f};
+    fcfg.flop_cfg.ip_raise_sizes = {0.25f, 0.50f};
+    fcfg.flop_cfg.max_raises = 4;
+    fcfg.flop_cfg.add_allin = true;
   } else if (spot == "srp200") {
     out_pt = 9;
     fcfg.flop_cfg.initial_pot = 5.0f;
