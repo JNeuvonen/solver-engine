@@ -51,9 +51,67 @@ std::string read_text_file(const std::string& path) {
   return ss.str();
 }
 
+std::vector<std::array<solver::Card, 3>> generate_1755_canonical_flops() {
+  // Suits: 3=s, 2=h, 1=d, 0=c. Order high->low rank (A..2).
+  std::vector<std::array<solver::Card, 3>> out;
+  out.reserve(1755);
+  for (int r0 = 12; r0 >= 0; --r0) {
+    for (int r1 = r0; r1 >= 0; --r1) {
+      for (int r2 = r1; r2 >= 0; --r2) {
+        if (r0 == r1 && r1 == r2) {
+          out.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 1)});
+        } else if (r0 == r1) {
+          out.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 3)});
+          out.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 1)});
+        } else if (r1 == r2) {
+          out.push_back({solver::make_card(r0, 3), solver::make_card(r1, 3), solver::make_card(r2, 2)});
+          out.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 1)});
+        } else {
+          out.push_back({solver::make_card(r0, 3), solver::make_card(r1, 3), solver::make_card(r2, 3)});
+          out.push_back({solver::make_card(r0, 3), solver::make_card(r1, 3), solver::make_card(r2, 2)});
+          out.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 3)});
+          out.push_back({solver::make_card(r0, 2), solver::make_card(r1, 3), solver::make_card(r2, 3)});
+          out.push_back({solver::make_card(r0, 3), solver::make_card(r1, 2), solver::make_card(r2, 1)});
+        }
+      }
+    }
+  }
+  return out;
+}
+
 solver::FlopTreeConfig make_config(const std::string& spot, int& out_pt) {
   solver::FlopTreeConfig fcfg;
-  if (spot == "srp200") {
+  if (spot == "3bp100") {
+    out_pt = 0;
+    fcfg.flop_cfg.initial_pot = 21.0f;
+    fcfg.flop_cfg.effective_stack = 89.5f;
+    fcfg.flop_cfg.oop_bet_sizes = {0.30f, 0.50f, 0.75f, 1.00f};
+    fcfg.flop_cfg.ip_bet_sizes = {0.30f, 0.50f, 0.75f};
+    fcfg.flop_cfg.oop_raise_sizes = {0.33f, 0.50f, 0.75f};
+    fcfg.flop_cfg.ip_raise_sizes = {0.30f, 0.50f, 0.75f};
+    fcfg.flop_cfg.max_raises = 6;
+    fcfg.flop_cfg.add_allin = true;
+  } else if (spot == "srp100") {
+    out_pt = 1;
+    fcfg.flop_cfg.initial_pot = 5.0f;
+    fcfg.flop_cfg.effective_stack = 97.5f;
+    fcfg.flop_cfg.oop_bet_sizes = {};
+    fcfg.flop_cfg.ip_bet_sizes = {0.30f, 0.50f, 0.75f, 1.00f, 1.50f, 2.00f};
+    fcfg.flop_cfg.oop_raise_sizes = {0.75f};
+    fcfg.flop_cfg.ip_raise_sizes = {0.75f};
+    fcfg.flop_cfg.max_raises = 4;
+    fcfg.flop_cfg.add_allin = true;
+  } else if (spot == "4bp100") {
+    out_pt = 2;
+    fcfg.flop_cfg.initial_pot = 50.0f;
+    fcfg.flop_cfg.effective_stack = 75.0f;
+    fcfg.flop_cfg.oop_bet_sizes = {0.25f, 0.50f};
+    fcfg.flop_cfg.ip_bet_sizes = {0.25f, 0.50f};
+    fcfg.flop_cfg.oop_raise_sizes = {0.01f, 0.22f, 0.45f};
+    fcfg.flop_cfg.ip_raise_sizes = {0.01f, 0.22f, 0.45f};
+    fcfg.flop_cfg.max_raises = 4;
+    fcfg.flop_cfg.add_allin = true;
+  } else if (spot == "srp200") {
     out_pt = 9;
     fcfg.flop_cfg.initial_pot = 5.0f;
     fcfg.flop_cfg.effective_stack = 197.5f;
@@ -84,7 +142,7 @@ solver::FlopTreeConfig make_config(const std::string& spot, int& out_pt) {
     fcfg.flop_cfg.max_raises = 4;
     fcfg.flop_cfg.add_allin = true;
   } else {
-    std::cerr << "Unknown --spot: " << spot << " (expected srp200, 4bp200, 3bp200)\n";
+    std::cerr << "Unknown --spot: " << spot << " (expected 3bp100, srp100, 4bp100, srp200, 4bp200, 3bp200)\n";
     std::exit(1);
   }
   fcfg.turn_cfg.initial_pot = fcfg.flop_cfg.initial_pot;
@@ -111,6 +169,8 @@ int main(int argc, char** argv) {
   int end_idx = 50;
   int max_iters = 1200;
   double target_dev = 0.10;
+  bool all_1755 = false;
+  int turn_max_raises = 1;
   std::vector<int> explicit_flops;
 
   for (int i = 1; i < argc; ++i) {
@@ -131,6 +191,8 @@ int main(int argc, char** argv) {
     else if (a == "--end") end_idx = std::stoi(next());
     else if (a == "--max-iters") max_iters = std::stoi(next());
     else if (a == "--target-dev") target_dev = std::stod(next());
+    else if (a == "--all-1755") { all_1755 = true; end_idx = 1755; }
+    else if (a == "--turn-max-raises") turn_max_raises = std::stoi(next());
     else if (a == "--flops") {
       std::stringstream ss(next());
       std::string tok;
@@ -141,8 +203,8 @@ int main(int argc, char** argv) {
   }
 
   if (spot.empty() || oop_path.empty() || ip_path.empty() || out_dir.empty()) {
-    std::cerr << "Usage: solve_nlhe_pack --spot srp200|4bp200|3bp200 --oop-range FILE "
-                 "--ip-range FILE --out-dir DIR [--gpu N] [--flops 0,1,...] [--start 0 --end 50]\n";
+    std::cerr << "Usage: solve_nlhe_pack --spot 3bp100|srp100|4bp100|srp200|4bp200|3bp200 --oop-range FILE "
+                 "--ip-range FILE --out-dir DIR [--all-1755] [--gpu N] [--start 0 --end N]\n";
     return 1;
   }
 
@@ -150,34 +212,52 @@ int main(int argc, char** argv) {
   std::filesystem::create_directories(out_dir);
 
   int pt = 0;
-  const solver::FlopTreeConfig fcfg = make_config(spot, pt);
+  solver::FlopTreeConfig fcfg = make_config(spot, pt);
+  fcfg.turn_cfg.max_raises = turn_max_raises;
+  fcfg.river_cfg.max_raises = turn_max_raises;
   const auto oop_1326 = solver::parse_nlhe_range(read_text_file(oop_path));
   const auto ip_1326 = solver::parse_nlhe_range(read_text_file(ip_path));
+
+  const auto canon_1755 = all_1755 ? generate_1755_canonical_flops() : std::vector<std::array<solver::Card, 3>>{};
+  const int max_f = all_1755 ? static_cast<int>(canon_1755.size()) : 50;
 
   std::vector<int> indices;
   if (!explicit_flops.empty()) {
     indices = explicit_flops;
   } else {
-    for (int fi = std::max(0, start_idx); fi < std::min(50, end_idx); ++fi) indices.push_back(fi);
+    for (int fi = std::max(0, start_idx); fi < std::min(max_f, end_idx); ++fi) indices.push_back(fi);
   }
 
   for (int fi : indices) {
-    if (fi < 0 || fi >= 50) continue;
+    if (fi < 0 || fi >= max_f) continue;
+    std::array<solver::Card, 3> board{};
+    std::string bstr;
+    if (all_1755) {
+      board = canon_1755[static_cast<size_t>(fi)];
+      bstr = solver::card_to_str(board[0]) + solver::card_to_str(board[1]) + solver::card_to_str(board[2]);
+    } else {
+      const char* s = kFlops[fi];
+      bstr = s;
+      board = {
+          solver::parse_card(std::string_view(s, 2)),
+          solver::parse_card(std::string_view(s + 2, 2)),
+          solver::parse_card(std::string_view(s + 4, 2)),
+      };
+    }
+
     char fname[64];
-    std::snprintf(fname, sizeof(fname), "pack_p%d_f%02d.bin", pt, fi);
+    if (all_1755) {
+      std::snprintf(fname, sizeof(fname), "pack_p%d_%s.bin", pt, bstr.c_str());
+    } else {
+      std::snprintf(fname, sizeof(fname), "pack_p%d_f%02d.bin", pt, fi);
+    }
     const std::string out_path = out_dir + "/" + fname;
     if (std::filesystem::exists(out_path) && std::filesystem::file_size(out_path) > 1024) {
-      std::cout << "[GPU " << gpu_id << "] skip existing " << fname << std::endl;
       continue;
     }
 
     const auto t0 = std::chrono::steady_clock::now();
-    const char* s = kFlops[fi];
-    const std::array<solver::Card, 3> board = {
-        solver::parse_card(std::string_view(s, 2)),
-        solver::parse_card(std::string_view(s + 2, 2)),
-        solver::parse_card(std::string_view(s + 4, 2)),
-    };
+    const char* s = bstr.c_str();
     const solver::CardMask bmask =
         solver::card_bit(board[0]) | solver::card_bit(board[1]) | solver::card_bit(board[2]);
 
