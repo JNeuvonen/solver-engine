@@ -146,6 +146,11 @@ if(SOLVER_HAS_CUDA)
   target_link_libraries(solve_nlhe_pack PRIVATE solver_engine pthread)
   target_compile_options(solve_nlhe_pack PRIVATE -O3 -march=native -Wall -Wextra -Wpedantic)
 
+  add_executable(grade_hunl_hand tools/grade_hunl_hand.cpp)
+  target_include_directories(grade_hunl_hand PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
+  target_link_libraries(grade_hunl_hand PRIVATE solver_engine pthread)
+  target_compile_options(grade_hunl_hand PRIVATE -O3 -march=native -Wall -Wextra -Wpedantic)
+
   add_executable(solve_mtt_preflop tools/solve_mtt_preflop.cpp)
   target_include_directories(solve_mtt_preflop PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
   target_link_libraries(solve_mtt_preflop PRIVATE solver_engine pthread)
