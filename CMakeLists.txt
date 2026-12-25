@@ -151,6 +151,11 @@ if(SOLVER_HAS_CUDA)
   target_link_libraries(grade_hunl_hand PRIVATE solver_engine pthread)
   target_compile_options(grade_hunl_hand PRIVATE -O3 -march=native -Wall -Wextra -Wpedantic)
 
+  add_executable(sim_gto_selfplay tools/sim_gto_selfplay.cpp)
+  target_include_directories(sim_gto_selfplay PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
+  target_link_libraries(sim_gto_selfplay PRIVATE solver_engine pthread)
+  target_compile_options(sim_gto_selfplay PRIVATE -O3 -march=native -Wall -Wextra -Wpedantic)
+
   add_executable(solve_mtt_preflop tools/solve_mtt_preflop.cpp)
   target_include_directories(solve_mtt_preflop PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
   target_link_libraries(solve_mtt_preflop PRIVATE solver_engine pthread)
