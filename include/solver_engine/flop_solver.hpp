@@ -60,6 +60,9 @@ class CudaNlheFlopSolver {
   void save_regrets_to_host(std::vector<uint16_t>& out_buf) const;
   void load_regrets_from_host(std::span<const uint16_t> buf, int restored_iter);
 
+  void set_node_lock(const NodeLock& lock);
+  std::vector<int32_t> active_flop_to_full() const;
+
   std::vector<float> get_flop_average_strategy() const;
   std::vector<float> compute_flop_action_evs() const;
   ExploitabilityResult compute_exploitability() const;

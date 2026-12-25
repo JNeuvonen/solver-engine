@@ -1,3 +1,8 @@
+extern "C" {
+int cudaGetDeviceCount(int* count);
+int cudaSetDevice(int device);
+}
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -994,8 +999,12 @@ int main(int argc, char** argv) {
         return spill_dir + "/reg_p" + std::to_string(p) + "_f" + std::to_string(fi) + ".bin";
       };
 
+      int num_gpus = 1;
+      cudaGetDeviceCount(&num_gpus);
+      if (num_gpus < 1) num_gpus = 1;
       std::atomic<size_t> next_bidx{0};
       auto run_worker = [&](int wid) {
+        cudaSetDevice(wid % num_gpus);
         std::vector<float> l_oop_f(kNumNlheFlopCombos), l_ip_f(kNumNlheFlopCombos);
         std::vector<float> l_d_oop_f(kNumNlheFlopCombos), l_d_ip_f(kNumNlheFlopCombos);
         std::vector<float> l_cfv_oop_f(kNumNlheFlopCombos), l_cfv_ip_f(kNumNlheFlopCombos);

@@ -80,7 +80,9 @@ __global__ void flop_forward_dcfr_bf16_kernel(
     __nv_bfloat16* __restrict__ cur_all,
     const int32_t* __restrict__ child_ids,
     float* __restrict__ reach_hero_all,
-    float* __restrict__ reach_opp_all) {
+    float* __restrict__ reach_opp_all,
+    const uint8_t* __restrict__ d_is_locked = nullptr,
+    const float* __restrict__ d_fixed_strat = nullptr) {
   const int h = blockIdx.x * blockDim.x + threadIdx.x;
   if (h >= n) return;
   const int b = blockIdx.y;
@@ -90,20 +92,26 @@ __global__ void flop_forward_dcfr_bf16_kernel(
   const size_t parent_off = (n_base + node_id) * n + h;
 
   float s[8];
-  float sum = 0.0f;
-  for (int a = 0; a < num_actions; ++a) {
-    const size_t idx = e_base + static_cast<size_t>(a) * n + h;
-    float pr = __bfloat162float(reg_all[idx]);
-    pr = (pr > 0.0f) ? pr : 0.0f;
-    s[a] = pr;
-    sum += pr;
-  }
-  const float inv_a = 1.0f / static_cast<float>(num_actions);
-  if (sum > 1e-20f) {
-    const float inv_s = 1.0f / sum;
-    for (int a = 0; a < num_actions; ++a) s[a] *= inv_s;
+  if (d_is_locked && d_fixed_strat && d_is_locked[h]) {
+    for (int a = 0; a < num_actions; ++a) {
+      s[a] = d_fixed_strat[static_cast<size_t>(a) * n + h];
+    }
   } else {
-    for (int a = 0; a < num_actions; ++a) s[a] = inv_a;
+    float sum = 0.0f;
+    for (int a = 0; a < num_actions; ++a) {
+      const size_t idx = e_base + static_cast<size_t>(a) * n + h;
+      float pr = __bfloat162float(reg_all[idx]);
+      pr = (pr > 0.0f) ? pr : 0.0f;
+      s[a] = pr;
+      sum += pr;
+    }
+    const float inv_a = 1.0f / static_cast<float>(num_actions);
+    if (sum > 1e-20f) {
+      const float inv_s = 1.0f / sum;
+      for (int a = 0; a < num_actions; ++a) s[a] *= inv_s;
+    } else {
+      for (int a = 0; a < num_actions; ++a) s[a] = inv_a;
+    }
   }
 
   const float p_r = reach_hero_all[parent_off];
@@ -817,6 +825,16 @@ struct CudaNlheFlopSolver::Impl {
   float* d_r_ro = nullptr;
   float* d_r_cfv = nullptr;
 
+  struct FlopGpuLock {
+    uint8_t* d_is_locked = nullptr;
+    float* d_fixed_strat = nullptr;
+    void free_gpu() {
+      if (d_is_locked) { cudaFree(d_is_locked); d_is_locked = nullptr; }
+      if (d_fixed_strat) { cudaFree(d_fixed_strat); d_fixed_strat = nullptr; }
+    }
+  };
+  std::vector<FlopGpuLock> flop_locks;
+
   template <typename T>
   void alloc(T*& p, size_t cnt, const char* name) {
     size_t bytes = cnt * sizeof(T);
@@ -842,6 +860,7 @@ struct CudaNlheFlopSolver::Impl {
 
   ~Impl() {
     if (stream) cudaStreamSynchronize(stream);
+    for (auto& gl : flop_locks) gl.free_gpu();
     for (int g = 0; g < 2; ++g) {
       if (step_graph_exec[g]) cudaGraphExecDestroy(step_graph_exec[g]);
       if (step_graph[g]) cudaGraphDestroy(step_graph[g]);
@@ -1444,10 +1463,13 @@ void CudaNlheFlopSolver::step(int num_iterations) {
           int32_t nid = im.flop_tree.action_nodes[aid];
           const TreeNode& node = im.flop_tree.nodes[nid];
           int32_t off = im.flop_tree.node_edge_offset[aid];
+          const uint8_t* d_lk = (aid < im.flop_locks.size()) ? im.flop_locks[aid].d_is_locked : nullptr;
+          const float* d_fs = (aid < im.flop_locks.size()) ? im.flop_locks[aid].d_fixed_strat : nullptr;
           flop_forward_dcfr_bf16_kernel<<<dim3(kGridF, 1), 256, 0, im.stream>>>(
               nf_c, node.num_actions, static_cast<int>(im.flop_tree.nodes.size()),
               im.flop_tree.total_action_edges, nid, off, (node.player == tr) ? 1 : 0, im.d_dcfr,
-              im.d_f_reg, update_regrets ? im.d_f_cum : nullptr, im.d_f_cur, im.d_f_children + off, im.d_f_rh, im.d_f_ro);
+              im.d_f_reg, update_regrets ? im.d_f_cum : nullptr, im.d_f_cur, im.d_f_children + off,
+              im.d_f_rh, im.d_f_ro, d_lk, d_fs);
         }
 
         if (!im.flop_tree.fold_nodes.empty()) {
@@ -1725,6 +1747,33 @@ void CudaNlheFlopSolver::load_regrets_from_host(std::span<const uint16_t> buf, i
   }
   im.iter = restored_iter;
   cuda_check(cudaMemcpy(im.d_iter, &im.iter, sizeof(int), cudaMemcpyHostToDevice), "load d_iter");
+}
+
+void CudaNlheFlopSolver::set_node_lock(const NodeLock& lock) {
+  auto& im = *impl_;
+  const size_t na_nodes = im.flop_tree.action_nodes.size();
+  if (lock.action_node_id < 0 || static_cast<size_t>(lock.action_node_id) >= na_nodes) return;
+  cuda_check(cudaStreamSynchronize(im.stream), "sync before flop node_lock");
+  if (im.flop_locks.size() < na_nodes) im.flop_locks.resize(na_nodes);
+  auto& gl = im.flop_locks[static_cast<size_t>(lock.action_node_id)];
+  gl.free_gpu();
+  if (!lock.is_locked.empty() && !lock.fixed_strat.empty()) {
+    cuda_check(cudaMalloc(&gl.d_is_locked, lock.is_locked.size()), "flop lock mask");
+    cuda_check(cudaMemcpy(gl.d_is_locked, lock.is_locked.data(), lock.is_locked.size(),
+                          cudaMemcpyHostToDevice), "cpy flop lock mask");
+    cuda_check(cudaMalloc(&gl.d_fixed_strat, lock.fixed_strat.size() * sizeof(float)), "flop lock strat");
+    cuda_check(cudaMemcpy(gl.d_fixed_strat, lock.fixed_strat.data(),
+                          lock.fixed_strat.size() * sizeof(float), cudaMemcpyHostToDevice),
+               "cpy flop lock strat");
+  }
+  for (int g = 0; g < 2; ++g) {
+    if (im.step_graph_exec[g]) { cudaGraphExecDestroy(im.step_graph_exec[g]); im.step_graph_exec[g] = nullptr; }
+    if (im.step_graph[g]) { cudaGraphDestroy(im.step_graph[g]); im.step_graph[g] = nullptr; }
+  }
+}
+
+std::vector<int32_t> CudaNlheFlopSolver::active_flop_to_full() const {
+  return impl_->active_to_full;
 }
 
 std::vector<float> CudaNlheFlopSolver::get_flop_average_strategy() const {
