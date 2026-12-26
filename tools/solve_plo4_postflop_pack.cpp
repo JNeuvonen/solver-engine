@@ -49,6 +49,45 @@ Card parse_card2(const std::string& s) {
   return make_card(r, su);
 }
 
+std::string card_to_str2(Card c) {
+  static constexpr char kRanks[] = "23456789TJQKA";
+  static constexpr char kSuits[] = "cdhs";
+  std::string s(2, ' ');
+  s[0] = kRanks[card_rank(c)];
+  s[1] = kSuits[card_suit(c)];
+  return s;
+}
+
+std::vector<std::string> generate_1755_canonical_flop_strings() {
+  std::vector<std::string> out;
+  out.reserve(1755);
+  auto push3 = [&](Card c0, Card c1, Card c2) {
+    out.push_back(card_to_str2(c0) + card_to_str2(c1) + card_to_str2(c2));
+  };
+  for (int r0 = 12; r0 >= 0; --r0) {
+    for (int r1 = r0; r1 >= 0; --r1) {
+      for (int r2 = r1; r2 >= 0; --r2) {
+        if (r0 == r1 && r1 == r2) {
+          push3(make_card(r0, 3), make_card(r1, 2), make_card(r2, 1));
+        } else if (r0 == r1) {
+          push3(make_card(r0, 3), make_card(r1, 2), make_card(r2, 3));
+          push3(make_card(r0, 3), make_card(r1, 2), make_card(r2, 1));
+        } else if (r1 == r2) {
+          push3(make_card(r0, 3), make_card(r1, 3), make_card(r2, 2));
+          push3(make_card(r0, 3), make_card(r1, 2), make_card(r2, 1));
+        } else {
+          push3(make_card(r0, 3), make_card(r1, 3), make_card(r2, 3));
+          push3(make_card(r0, 3), make_card(r1, 3), make_card(r2, 2));
+          push3(make_card(r0, 3), make_card(r1, 2), make_card(r2, 3));
+          push3(make_card(r0, 2), make_card(r1, 3), make_card(r2, 3));
+          push3(make_card(r0, 3), make_card(r1, 2), make_card(r2, 1));
+        }
+      }
+    }
+  }
+  return out;
+}
+
 std::vector<float> load_plorng(const std::string& path) {
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs) throw std::runtime_error("Failed to open .plorng: " + path);
@@ -184,7 +223,8 @@ int main(int argc, char** argv) {
   bool use_texture_heuristics = false;
   bool no_donk_flop = false;
   bool ev_only = false;
-  int num_flops = 50, max_rivers = 150, iters = 150, num_gpus = 0;
+  bool all_1755 = false;
+  int num_flops = 50, start_idx = 0, end_idx = -1, max_rivers = 150, iters = 150, num_gpus = 0;
 
   BetTreeConfig flop_cfg{}, turn_cfg{}, river_cfg{};
   flop_cfg.oop_bet_sizes = {0.33f, 0.50f, 1.00f};
@@ -215,6 +255,9 @@ int main(int argc, char** argv) {
     else if (a == "--allin-threshold") allin_thresh = std::stof(next());
     else if (a == "--add-allin") add_allin = (std::stoi(next()) != 0);
     else if (a == "--flops") num_flops = std::stoi(next());
+    else if (a == "--all-1755") all_1755 = true;
+    else if (a == "--start") start_idx = std::stoi(next());
+    else if (a == "--end") end_idx = std::stoi(next());
     else if (a == "--max-rivers") max_rivers = std::stoi(next());
     else if (a == "--iters") iters = std::stoi(next());
     else if (a == "--gpus") num_gpus = std::stoi(next());
@@ -265,18 +308,25 @@ int main(int argc, char** argv) {
   int dev_cnt = 1;
   cudaGetDeviceCount(&dev_cnt);
   if (num_gpus <= 0 || num_gpus > dev_cnt) num_gpus = std::max(1, dev_cnt);
-  num_flops = std::min<int>(num_flops, static_cast<int>(kFlopPool50.size()));
+
+  std::vector<std::string> flop_pool = all_1755 ? generate_1755_canonical_flop_strings() : kFlopPool50;
+  int pool_sz = static_cast<int>(flop_pool.size());
+  if (end_idx < 0) end_idx = all_1755 ? pool_sz : std::min(num_flops, pool_sz);
+  start_idx = std::clamp(start_idx, 0, pool_sz);
+  end_idx = std::clamp(end_idx, start_idx, pool_sz);
+  num_flops = end_idx - start_idx;
 
   std::printf("=== PLO4 3-Street Postflop Pack Solver ===\n"
-              "Pot=%.1fbb Stack=%.1fbb (SPR %.2f) | Flops=%d | MaxRiv=%d | Iters=%d | GPUs=%d/%d\n"
+              "Pot=%.1fbb Stack=%.1fbb (SPR %.2f) | Range=[%d,%d) (%d flops, %s) | MaxRiv=%d | Iters=%d | GPUs=%d/%d\n"
               "Flop tree: nodes=%zu action_nodes=%zu edges=%d chance=%zu\n",
               pot_bb, stack_bb, stack_bb / std::max(1e-3f, pot_bb),
-              num_flops, max_rivers, iters, num_gpus, dev_cnt,
+              start_idx, end_idx, num_flops, all_1755 ? "1755" : "50",
+              max_rivers, iters, num_gpus, dev_cnt,
               flop_tree.nodes.size(), flop_tree.action_nodes.size(),
               flop_tree.total_action_edges, flop_tree.showdown_nodes.size());
   std::fflush(stdout);
 
-  std::atomic<int> next_fi{0};
+  std::atomic<int> next_fi{start_idx};
   std::mutex log_mu;
   std::exception_ptr worker_exc = nullptr;
 
@@ -286,29 +336,30 @@ int main(int argc, char** argv) {
       std::vector<float> oop_211k, ip_211k, oop_cfv, ip_cfv;
       while (true) {
         int fi = next_fi.fetch_add(1);
-        if (fi >= num_flops) break;
+        if (fi >= end_idx) break;
 
         char fname[64];
-        std::snprintf(fname, sizeof(fname), "flop_%02d", fi);
+        if (all_1755) std::snprintf(fname, sizeof(fname), "flop_%04d", fi);
+        else std::snprintf(fname, sizeof(fname), "flop_%02d", fi);
         std::string json_path = out_dir + "/" + fname + ".json";
         std::string bin_path = out_dir + "/" + fname + ".plostr";
         std::string ev_path = out_dir + "/" + fname + ".ploev";
         if (ev_only) {
           if (!std::filesystem::exists(bin_path) || std::filesystem::exists(ev_path)) {
             std::lock_guard<std::mutex> lk(log_mu);
-            std::printf("[GPU %d] Flop %02d (%s): %s, skipping.\n", gpu_id, fi, kFlopPool50[fi].c_str(),
+            std::printf("[GPU %d] Flop %04d (%s): %s, skipping.\n", gpu_id, fi, flop_pool[fi].c_str(),
                         std::filesystem::exists(ev_path) ? "ploev cached" : "missing plostr");
             std::fflush(stdout);
             continue;
           }
         } else if (std::filesystem::exists(json_path) && std::filesystem::exists(bin_path) && std::filesystem::exists(ev_path)) {
           std::lock_guard<std::mutex> lk(log_mu);
-          std::printf("[GPU %d] Flop %02d (%s): already cached, skipping.\n", gpu_id, fi, kFlopPool50[fi].c_str());
+          std::printf("[GPU %d] Flop %04d (%s): already cached, skipping.\n", gpu_id, fi, flop_pool[fi].c_str());
           std::fflush(stdout);
           continue;
         }
 
-        const std::string& bstr = kFlopPool50[fi];
+        const std::string& bstr = flop_pool[fi];
         std::array<Card, 3> board = {
             parse_card2(bstr.substr(0, 2)),
             parse_card2(bstr.substr(2, 2)),
